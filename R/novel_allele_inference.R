@@ -156,7 +156,7 @@ tigger_upper_bound <- function(data, v_call = "v_call") {
 #' @return A novel-allele \code{data.frame}, or \code{NULL} on error.
 #' @keywords internal
 run_find_novel <- function(sub_db, germline_db, pos_range, params, mut_range) {
-  novel_df <- try(tigger::findNovelAlleles(
+  novel_df <- tryCatch(tigger::findNovelAlleles(
     data = sub_db,
     germline_db = germline_db,
     pos_range = pos_range,
@@ -174,8 +174,18 @@ run_find_novel <- function(sub_db, germline_db, pos_range, params, mut_range) {
     min_frac = params$min_frac,
     auto_mutrange = params$auto_mutrange,
     mut_range = mut_range
-  ))
-  if (inherits(novel_df, "try-error")) NULL else novel_df
+  ), error = function(e) {
+    # Small groups (common in single-cell data) have no allele with
+    # germline_min sequences; that means nothing to test, not a failure.
+    if (grepl("Not enough sample sequences", conditionMessage(e))) {
+      message("Skipped ", nrow(sub_db), " sequences: no allele has germline_min=",
+              params$germline_min, " sequences")
+    } else {
+      warning("findNovelAlleles failed: ", conditionMessage(e), call. = FALSE)
+    }
+    NULL
+  })
+  novel_df
 }
 
 #' Light-chain novel-allele inference using a data-driven positional range
@@ -199,7 +209,13 @@ infer_novel_light_chain <- function(db, germline_db, params, mut_range) {
     if (nrow(sub_db) == 0) {
       return(NULL)
     }
-    low_range <- min(sub_db$v_germline_start)
+    # Start at the group's first aligned germline position, or position 1 when
+    # v_germline_start is missing or empty (min() would give Inf).
+    low_range <- suppressWarnings(min(sub_db$v_germline_start, na.rm = TRUE))
+    if (!is.finite(low_range)) low_range <- 1
+    if (!is.finite(upper_range) || upper_range < low_range) {
+      return(NULL)
+    }
     run_find_novel(sub_db, germline_db, low_range:upper_range, params, mut_range)
   }))
 }
