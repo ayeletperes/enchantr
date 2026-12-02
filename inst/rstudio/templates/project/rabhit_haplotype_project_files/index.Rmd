@@ -248,9 +248,9 @@ for (call_col in toHap_cols) {
   db <- db %>% filter(!is.na(.data[[call_col]]), .data[[call_col]] != "")
 }
 
-if (nrow(db) == 0) {
-  stop("No productive records remained after filtering required call columns.")
-}
+# No records of this chain (e.g. a light chain anchor on heavy-only data) is
+# handled below like an unphasable anchor.
+no_records <- nrow(db) == 0
 
 subject_levels <- str_sort(unique(db$subject), numeric = TRUE)
 db <- db %>%
@@ -354,7 +354,7 @@ The `kThreshDel` parameter controls the Bayes-factor threshold used to call sing
 # A subject whose anchor gene is homozygous, or whose minor anchor allele is
 # below min_minor_fraction, cannot be phased. That is a normal outcome, not a
 # failure, so it gives an empty table instead of an error.
-haplo_db <- tryCatch(rabhit::createFullHaplotype(
+haplo_db <- if (no_records) NULL else tryCatch(rabhit::createFullHaplotype(
   clip_db = db,
   toHap_col = toHap_cols,
   hapBy_col = hapBy_col,
@@ -381,10 +381,14 @@ if (is.null(haplo_db) || nrow(haplo_db) == 0) {
              file.path(haplotype_output_dir, haplotype_output_fn))
   cat("START> RAbHIT Haplotype Inference", file = log_fn, append = FALSE)
   cat(paste0("\nANCHOR_GENE> ", params$hapBy), file = log_fn, append = TRUE)
-  cat("\nHAPLOTYPE_ROWS> 0 (anchor gene not heterozygous)", file = log_fn, append = TRUE)
-  cat("\n\n**No haplotype:** the anchor gene ", params$hapBy,
-      " is not heterozygous with a minor allele fraction of at least ",
-      params$min_minor_fraction, ", so the subject cannot be phased on it.\n")
+  reason <- if (no_records) {
+    paste0("no productive ", chain, " records have the required call columns")
+  } else {
+    paste0("the anchor gene ", params$hapBy, " is not heterozygous with a minor ",
+           "allele fraction of at least ", params$min_minor_fraction)
+  }
+  cat(paste0("\nHAPLOTYPE_ROWS> 0 (", reason, ")"), file = log_fn, append = TRUE)
+  cat("\n\n**No haplotype:** ", reason, ".\n", sep = "")
   knitr::knit_exit()
 }
 
