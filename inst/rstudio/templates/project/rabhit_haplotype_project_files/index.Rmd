@@ -235,6 +235,11 @@ if ("productive" %in% colnames(db)) {
   db <- db %>% dplyr::filter(.data[["productive"]] == TRUE)
 }
 
+# An IG genotype group holds heavy and light chains; haplotype only `chain`.
+if ("locus" %in% colnames(db)) {
+  db <- db %>% dplyr::filter(.data[["locus"]] == chain)
+}
+
 db <- db %>%
   mutate(subject = as.character(.data[[params$subject_column]])) %>%
   filter(!is.na(.data[[hapBy_col]]), .data[[hapBy_col]] != "")
@@ -346,7 +351,10 @@ if (run_deletions) {
 The `kThreshDel` parameter controls the Bayes-factor threshold used to call single-chromosome deletions. The `single_gene` option restricts haplotyping to single-gene assignments, reducing ambiguity from multi-gene calls.
 
 ```{r rabhit-haplotype-inference}
-haplo_db <- rabhit::createFullHaplotype(
+# A subject whose anchor gene is homozygous, or whose minor anchor allele is
+# below min_minor_fraction, cannot be phased. That is a normal outcome, not a
+# failure, so it gives an empty table instead of an error.
+haplo_db <- tryCatch(rabhit::createFullHaplotype(
   clip_db = db,
   toHap_col = toHap_cols,
   hapBy_col = hapBy_col,
@@ -360,10 +368,30 @@ haplo_db <- rabhit::createFullHaplotype(
   min_minor_fraction = as.numeric(params$min_minor_fraction),
   single_gene = single_gene,
   chain = chain
-)
+), error = function(e) {
+  if (!grepl("Can not haplotype", conditionMessage(e))) stop(e)
+  message(conditionMessage(e))
+  NULL
+})
 
 if (is.null(haplo_db) || nrow(haplo_db) == 0) {
-  stop("RAbHIT did not return haplotype rows. Check anchor gene heterozygosity and min_minor_fraction.")
+  haplotype_output_dir <- file.path(params$outdir, "haplotypes")
+  dir.create(haplotype_output_dir, recursive = TRUE, showWarnings = FALSE)
+  writeLines(paste(c("subject", "gene", "alleles"), collapse = "\t"),
+             file.path(haplotype_output_dir, haplotype_output_fn))
+  cat("START> RAbHIT Haplotype Inference", file = log_fn, append = FALSE)
+  cat(paste0("\nANCHOR_GENE> ", params$hapBy), file = log_fn, append = TRUE)
+  cat("\nHAPLOTYPE_ROWS> 0 (anchor gene not heterozygous)", file = log_fn, append = TRUE)
+  cat("\n\n**No haplotype:** the anchor gene ", params$hapBy,
+      " is not heterozygous with a minor allele fraction of at least ",
+      params$min_minor_fraction, ", so the subject cannot be phased on it.\n")
+  knitr::knit_exit()
+}
+
+# RAbHIT leaves subject NA on some rows (deleted genes), which breaks
+# plotHaplotype. With one subject in the input, those rows are its own.
+if (length(levels(droplevels(db$subject))) == 1) {
+  haplo_db$subject[is.na(haplo_db$subject)] <- as.character(db$subject[1])
 }
 
 has_haplotype <- TRUE
